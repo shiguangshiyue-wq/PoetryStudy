@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "诗路诗词学习主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "诗路诗词学习"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "诗路诗词学习"
+    }
+  ]
+}

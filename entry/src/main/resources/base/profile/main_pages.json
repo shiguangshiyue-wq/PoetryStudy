@@ -1,0 +1,17 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/PoemList",
+    "pages/PoemDetail",
+    "pages/CollectList",
+    "pages/CheckIn",
+    "pages/QuizPage",
+    "pages/QuizReview",
+    "pages/QuizResult",
+    "pages/QuizRecord",
+    "pages/WrongBook",
+    "pages/SearchPage",
+    "pages/Mine",
+    "pages/NoteList"
+  ]
+}
