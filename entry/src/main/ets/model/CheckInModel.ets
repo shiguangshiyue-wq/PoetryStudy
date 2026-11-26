@@ -23,7 +23,12 @@ export class CheckInModel {
       await CheckInModel.getStore().insert(Constant.TABLE_CHECKIN, values);
       return true;
     } catch (e) {
-      return false;
+      // 只有"当天已有记录"才是 false；其它异常（磁盘/外键等）继续抛出，
+      // 否则真实入库失败会被误报成"今天已经打过卡了"且打卡数据丢失
+      if (await CheckInModel.isCheckedIn(date)) {
+        return false;
+      }
+      throw e instanceof Error ? e : new Error(JSON.stringify(e));
     }
   }
 
@@ -96,7 +101,7 @@ export class CheckInModel {
     rs1.close();
 
     const dates: string[] = await CheckInModel.listAllDates();
-    stats.consecutiveDays = DateUtil.calcConsecutiveDays(dates);
+    stats.consecutiveDays = DateUtil.currentStreak(dates);
     stats.monthCount = DateUtil.countInMonth(dates, year, month);
     return stats;
   }

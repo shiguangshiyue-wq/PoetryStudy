@@ -11,6 +11,186 @@
     {
       "name": "EntryAbility_label",
       "value": "诗路诗词学习"
+    },
+    {
+      "name": "index_title",
+      "value": "诗路诗词学习"
+    },
+    {
+      "name": "index_subtitle",
+      "value": "浏览 · 搜索 · 笔记 · 收藏 · 打卡 · 测验"
+    },
+    {
+      "name": "index_search_placeholder",
+      "value": "搜索诗名、作者或诗句..."
+    },
+    {
+      "name": "index_today",
+      "value": "今日推荐"
+    },
+    {
+      "name": "index_today_checked",
+      "value": "今日已打卡 ✓"
+    },
+    {
+      "name": "index_no_today",
+      "value": "暂无推荐诗词"
+    },
+    {
+      "name": "index_no_today_subtitle",
+      "value": "请等待预置数据完成"
+    },
+    {
+      "name": "index_view_detail",
+      "value": "查看详情"
+    },
+    {
+      "name": "index_go_checkin",
+      "value": "去打卡"
+    },
+    {
+      "name": "index_checked",
+      "value": "已打卡"
+    },
+    {
+      "name": "index_collected",
+      "value": "★ 已收藏"
+    },
+    {
+      "name": "index_poem_list",
+      "value": "诗词列表"
+    },
+    {
+      "name": "index_check_in",
+      "value": "背诵打卡"
+    },
+    {
+      "name": "index_quiz",
+      "value": "诗词测验"
+    },
+    {
+      "name": "index_collect",
+      "value": "收藏"
+    },
+    {
+      "name": "index_notes",
+      "value": "笔记"
+    },
+    {
+      "name": "index_wrong_book",
+      "value": "错题本"
+    },
+    {
+      "name": "index_quiz_record",
+      "value": "测验记录"
+    },
+    {
+      "name": "index_mine",
+      "value": "个人中心"
+    },
+    {
+      "name": "page_poem_list",
+      "value": "诗词列表"
+    },
+    {
+      "name": "page_collect",
+      "value": "我的收藏"
+    },
+    {
+      "name": "page_notes",
+      "value": "我的笔记"
+    },
+    {
+      "name": "page_quiz",
+      "value": "诗词测验"
+    },
+    {
+      "name": "page_quiz_record",
+      "value": "测验记录"
+    },
+    {
+      "name": "page_quiz_result",
+      "value": "测验结果"
+    },
+    {
+      "name": "page_wrong_book",
+      "value": "错题本"
+    },
+    {
+      "name": "page_mine",
+      "value": "个人中心"
+    },
+    {
+      "name": "page_poem_detail",
+      "value": "诗词详情"
+    },
+    {
+      "name": "page_check_in",
+      "value": "背诵打卡"
+    },
+    {
+      "name": "page_quiz_review",
+      "value": "答题回顾"
+    },
+    {
+      "name": "page_quiz_review_readonly",
+      "value": "答题详情"
+    },
+    {
+      "name": "action_filter",
+      "value": "筛选"
+    },
+    {
+      "name": "action_clear",
+      "value": "清空"
+    },
+    {
+      "name": "action_retry_quiz",
+      "value": "重新出题"
+    },
+    {
+      "name": "action_go_browse",
+      "value": "去逛逛"
+    },
+    {
+      "name": "action_clear_filter",
+      "value": "清空筛选"
+    },
+    {
+      "name": "common_all",
+      "value": "全部"
+    },
+    {
+      "name": "common_loading",
+      "value": "加载中…"
+    },
+    {
+      "name": "common_no_more",
+      "value": "— 已经到底啦 —"
+    },
+    {
+      "name": "common_pull_more",
+      "value": "上拉加载更多"
+    },
+    {
+      "name": "search_placeholder",
+      "value": "搜索诗名 / 作者 / 内容"
+    },
+    {
+      "name": "search_action",
+      "value": "搜索"
+    },
+    {
+      "name": "quiz_submit",
+      "value": "交卷"
+    },
+    {
+      "name": "quiz_confirm_submit",
+      "value": "确认交卷"
+    },
+    {
+      "name": "common_cancel",
+      "value": "取消"
     }
   ]
 }

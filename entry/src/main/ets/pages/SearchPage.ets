@@ -6,16 +6,21 @@ import { SearchHistoryModel } from '../model/SearchHistoryModel';
 import { Constant } from '../common/Constant';
 import { PoemCard } from '../components/PoemCard';
 import { EmptyView } from '../components/EmptyView';
+import { BackButton } from '../components/BackButton';
+import { Theme } from '../common/Theme';
 import { CollectModel } from '../model/CollectModel';
 import { Logger } from '../common/Logger';
+import { ErrorHandler } from '../common/ErrorHandler';
+
+import { ArrayDataSource } from '../common/ArrayDataSource';
 
 const TAG: string = 'SearchPage';
 
 @Entry
 @Component
 struct SearchPage {
+  private resultSource: ArrayDataSource<Poem> = new ArrayDataSource<Poem>();
   @State keyword: string = '';
-  @State results: Poem[] = [];
   @State history: SearchHistory[] = [];
   @State collectedIds: number[] = [];
   @State submittedKeyword: string = '';
@@ -23,6 +28,9 @@ struct SearchPage {
   @State suggestions: Poem[] = [];
   @State matchedHistory: SearchHistory[] = [];
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
+  private suggestTimer: number = -1;
+  private suggestSeq: number = 0;
+  private searchSeq: number = 0;
 
   async aboutToAppear(): Promise<void> {
     const params = router.getParams() as Record<string, Object> | undefined;
@@ -38,41 +46,84 @@ struct SearchPage {
   }
 
   async doSearch(): Promise<void> {
+    this.cancelSuggestions();
     const kw: string = this.keyword.trim();
     this.keyword = kw;
     if (kw.length === 0) {
+      this.searchSeq++;
+      this.loading = false;
       this.submittedKeyword = '';
-      this.results = [];
+      this.resultSource.clear();
       return;
     }
+    // 序号守卫：快速连续搜索时，旧请求的结果不允许覆盖新关键词
+    const seq: number = ++this.searchSeq;
     this.loading = true;
     this.submittedKeyword = kw;
     try {
-      this.results = await PoemModel.search(kw);
+      const list: Poem[] = await PoemModel.search(kw);
+      if (seq !== this.searchSeq) {
+        return;
+      }
+      this.resultSource.setData(list);
       await SearchHistoryModel.add(kw);
+      if (seq !== this.searchSeq) {
+        return;
+      }
       this.history = await SearchHistoryModel.listRecent(20);
-      Logger.info(TAG, `search "${kw}" -> ${this.results.length} results`);
+      Logger.info(TAG, `search "${kw}" -> ${list.length} results`);
     } catch (e) {
-      Logger.error(TAG, `search failed: ${JSON.stringify(e)}`);
+      if (seq === this.searchSeq) {
+        ErrorHandler.handle(TAG, 'search', e, '搜索失败，请重试');
+      }
     }
-    this.loading = false;
+    if (seq === this.searchSeq) {
+      this.loading = false;
+    }
   }
 
-  async updateSuggestions(kw: string): Promise<void> {
+  scheduleSuggestions(kw: string): void {
     const k: string = kw.trim();
     if (k.length === 0) {
+      this.cancelSuggestions();
       this.suggestions = [];
       this.matchedHistory = [];
+      return;
+    }
+    if (this.suggestTimer >= 0) {
+      clearTimeout(this.suggestTimer);
+    }
+    const seq: number = ++this.suggestSeq;
+    this.suggestTimer = setTimeout(() => {
+      this.suggestTimer = -1;
+      this.updateSuggestions(k, seq);
+    }, 250);
+  }
+
+  private cancelSuggestions(): void {
+    if (this.suggestTimer >= 0) {
+      clearTimeout(this.suggestTimer);
+      this.suggestTimer = -1;
+    }
+    this.suggestSeq++;
+  }
+
+  async updateSuggestions(kw: string, seq: number): Promise<void> {
+    const k: string = kw.trim();
+    if (seq !== this.suggestSeq) {
       return;
     }
     this.matchedHistory = this.history
       .filter((h: SearchHistory) => h.keyword !== k && h.keyword.indexOf(k) >= 0)
       .slice(0, 6);
     try {
-      const list: Poem[] = await PoemModel.search(k);
-      this.suggestions = list.slice(0, 10);
+      const list: Poem[] = await PoemModel.search(k, 10);
+      if (seq !== this.suggestSeq) {
+        return;
+      }
+      this.suggestions = list;
     } catch (e) {
-      Logger.error(TAG, `suggest failed: ${JSON.stringify(e)}`);
+      ErrorHandler.log(TAG, 'suggest', e);
     }
   }
 
@@ -92,9 +143,10 @@ struct SearchPage {
   }
 
   clearInput(): void {
+    this.cancelSuggestions();
     this.keyword = '';
     this.submittedKeyword = '';
-    this.results = [];
+    this.resultSource.clear();
     this.suggestions = [];
     this.matchedHistory = [];
   }
@@ -102,19 +154,11 @@ struct SearchPage {
   build() {
     Column({ space: 0 }) {
       Row({ space: 10 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
+        BackButton()
         Row({ space: 8 }) {
           Text('🔍')
             .fontSize(15)
-          TextInput({ text: this.keyword, placeholder: '搜索诗名 / 作者 / 内容' })
+          TextInput({ text: this.keyword, placeholder: $r('app.string.search_placeholder') })
             .fontSize(14)
             .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
             .placeholderColor(this.darkMode ? '#888888' : '#999999')
@@ -126,7 +170,7 @@ struct SearchPage {
             .defaultFocus(true)
             .onChange((value: string) => {
               this.keyword = value;
-              this.updateSuggestions(value);
+              this.scheduleSuggestions(value);
             })
             .onSubmit(() => {
               this.doSearch();
@@ -146,7 +190,7 @@ struct SearchPage {
         .borderRadius(20)
         .padding({ left: 12, right: 12 })
 
-        Text('搜索')
+        Text($r('app.string.search_action'))
           .fontSize(14)
           .fontColor(Color.White)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
@@ -189,7 +233,7 @@ struct SearchPage {
         }
         .width('100%')
         .padding({ top: 60 })
-      } else if (this.results.length === 0) {
+      } else if (this.resultSource.totalCount() === 0) {
         EmptyView({
           title: `未找到与「${this.keyword}」相关的诗词`,
           subtitle: '换个关键词试试吧',
@@ -198,7 +242,7 @@ struct SearchPage {
         .padding({ top: 80 })
       } else {
         Column({ space: 8 }) {
-          Text(`找到 ${this.results.length} 条结果`)
+          Text(`找到 ${this.resultSource.totalCount()} 条结果`)
             .fontSize(13)
             .fontColor('#999999')
             .width('100%')
@@ -208,7 +252,7 @@ struct SearchPage {
         .padding({ left: 14, right: 14, bottom: 4 })
 
         List({ space: 12 }) {
-          ForEach(this.results, (p: Poem, idx: number) => {
+          LazyForEach(this.resultSource, (p: Poem, idx: number) => {
             ListItem() {
               PoemCard({
                 poem: p,
@@ -226,7 +270,7 @@ struct SearchPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     
   }
 
@@ -234,6 +278,11 @@ struct SearchPage {
     CollectModel.getAllPoemIds().then((ids: number[]) => {
       this.collectedIds = ids;
     });
+  }
+
+  aboutToDisappear(): void {
+    this.cancelSuggestions();
+    this.searchSeq++;
   }
 
   @Builder

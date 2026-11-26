@@ -3,12 +3,10 @@ import { Poem } from '../entity/Poem';
 import { PoemModel } from '../model/PoemModel';
 import { CollectModel } from '../model/CollectModel';
 import { CheckInModel } from '../model/CheckInModel';
-import { QuizModel, QuizStats } from '../model/QuizModel';
-import { WrongModel } from '../model/WrongModel';
-import { NoteModel } from '../model/NoteModel';
 import { Constant } from '../common/Constant';
 import { EmptyView } from '../components/EmptyView';
-import { Logger } from '../common/Logger';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 
 const TAG: string = 'Index';
 
@@ -21,24 +19,8 @@ struct Index {
   @State collected: boolean = false;
   @State loading: boolean = true;
 
-  // 学习数据
-  @State checkinDays: number = 0;
-  @State consecutiveDays: number = 0;
-
-  // 测验数据
-  @State quizCount: number = 0;
-  @State wrongUnmastered: number = 0;
-
-  // 收藏数据
-  @State collectCount: number = 0;
-
-  // 我的数据
-  @State noteCount: number = 0;
+  // 今日推荐 + 收藏状态
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
-
-  async aboutToAppear(): Promise<void> {
-    await this.loadAllData();
-  }
 
   onPageShow(): void {
     this.loadAllData();
@@ -47,42 +29,21 @@ struct Index {
   async loadAllData(): Promise<void> {
     this.loading = true;
     try {
-      const now: Date = new Date();
-      const year: number = now.getFullYear();
-      const month: number = now.getMonth() + 1;
-
-      // 并行加载所有互不依赖的数据
       const results = await Promise.all([
         PoemModel.getTodayPoem(),
-        CheckInModel.isCheckedIn(),
-        CheckInModel.getStats(year, month),
-        QuizModel.getStats(),
-        WrongModel.countUnmastered(),
-        CollectModel.countAll(),
-        NoteModel.countAll()
+        CheckInModel.isCheckedIn()
       ]);
 
       const poem = results[0] as Poem | null;
       const checkedIn = results[1] as boolean;
-      const stats = results[2];
-      const qStats = results[3] as QuizStats;
-      const unmastered = results[4] as number;
-      const collectCnt = results[5] as number;
-      const noteCnt = results[6] as number;
 
       this.todayPoem = poem;
       if (poem !== null) {
         this.collected = await CollectModel.isCollected(poem.id);
       }
       this.todayChecked = checkedIn;
-      this.checkinDays = stats.totalDays;
-      this.consecutiveDays = stats.consecutiveDays;
-      this.quizCount = qStats.count;
-      this.wrongUnmastered = unmastered;
-      this.collectCount = collectCnt;
-      this.noteCount = noteCnt;
     } catch (e) {
-      Logger.error(TAG, `loadAllData failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'loadAllData', e, '加载首页数据失败');
     }
     this.loading = false;
   }
@@ -92,11 +53,11 @@ struct Index {
       Column({ space: 24 }) {
         // 软件名称 + 标语
         Column({ space: 2 }) {
-          Text('诗路诗词学习')
+          Text($r('app.string.index_title'))
             .fontSize(26)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          Text('\u6D4F\u89C8 \u00B7 \u641C\u7D22 \u00B7 \u7B14\u8BB0 \u00B7 \u6536\u85CF \u00B7 \u6253\u5361 \u00B7 \u6D4B\u9A8C')
+          Text($r('app.string.index_subtitle'))
             .fontSize(12)
             .fontColor('#999999')
         }
@@ -108,7 +69,7 @@ struct Index {
         Row({ space: 8 }) {
           Text('🔍')
             .fontSize(16)
-          Text('搜索诗名、作者或诗句...')
+          Text($r('app.string.index_search_placeholder'))
             .fontSize(15)
             .fontColor('#999999')
             .layoutWeight(1)
@@ -125,28 +86,33 @@ struct Index {
         // 今日推荐
         this.TodayBuilder()
 
-        // 9宫格功能入口
+        // 功能入口
         Column({ space: 14 }) {
-          // 第一行：诗词列表 / 背诵打卡 / 诗词测验
+          // 第一行：诗词列表 / 背诵打卡
           Row({ space: 14 }) {
-            this.GridItem('\u{1F4DA}', '\u8BD7\u8BCD\u5217\u8868', Constant.ROUTE_POEM_LIST, '#EDE9F8')
-            this.GridItem('\u{1F4C5}', '\u80CC\u8BF5\u6253\u5361', Constant.ROUTE_CHECK_IN, '#E8F5E9')
-            this.GridItem('\u{1F4DD}', '\u8BD7\u8BCD\u6D4B\u9A8C', Constant.ROUTE_QUIZ_PAGE, '#FCE4EC')
+            this.GridItem('\u{1F4DA}', $r('app.string.index_poem_list'), Constant.ROUTE_POEM_LIST, '#EDE9F8')
+            this.GridItem('\u{1F4C5}', $r('app.string.index_check_in'), Constant.ROUTE_CHECK_IN, '#E8F5E9')
           }
           .width('100%')
 
-          // 第二行：收藏 / 笔记 / 错题本
+          // 第二行：诗词测验 / 收藏
           Row({ space: 14 }) {
-            this.GridItem('\u2B50', '\u6536\u85CF', Constant.ROUTE_COLLECT_LIST, '#FFF3E0')
-            this.GridItem('\u{1F4DD}', '\u7B14\u8BB0', Constant.ROUTE_NOTE_LIST, '#E3F2FD')
-            this.GridItem('\u{1F4D5}', '\u9519\u9898\u672C', Constant.ROUTE_WRONG_BOOK, '#FFF8E1')
+            this.GridItem('\u{1F4DD}', $r('app.string.index_quiz'), Constant.ROUTE_QUIZ_PAGE, '#FCE4EC')
+            this.GridItem('\u2B50', $r('app.string.index_collect'), Constant.ROUTE_COLLECT_LIST, '#FFF3E0')
           }
           .width('100%')
 
-          // 第三行：测验记录 / 个人中心
+          // 第三行：笔记 / 错题本
           Row({ space: 14 }) {
-            this.GridItem('\u{1F4D6}', '\u6D4B\u9A8C\u8BB0\u5F55', Constant.ROUTE_QUIZ_RECORD, '#E0F7FA')
-            this.GridItem('\u{1F464}', '\u4E2A\u4EBA\u4E2D\u5FC3', Constant.ROUTE_MINE, '#F3E5F5')
+            this.GridItem('\u{1F4DD}', $r('app.string.index_notes'), Constant.ROUTE_NOTE_LIST, '#E3F2FD')
+            this.GridItem('\u{1F4D5}', $r('app.string.index_wrong_book'), Constant.ROUTE_WRONG_BOOK, '#FFF8E1')
+          }
+          .width('100%')
+
+          // 第四行：测验记录 / 个人中心
+          Row({ space: 14 }) {
+            this.GridItem('\u{1F4D6}', $r('app.string.index_quiz_record'), Constant.ROUTE_QUIZ_RECORD, '#E0F7FA')
+            this.GridItem('\u{1F464}', $r('app.string.index_mine'), Constant.ROUTE_MINE, '#F3E5F5')
           }
           .width('100%')
         }
@@ -157,20 +123,20 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
   }
 
   @Builder
   TodayBuilder() {
     Column({ space: 18 }) {
       Row({ space: 8 }) {
-        Text('\u4ECA\u65E5\u63A8\u8350')
+        Text($r('app.string.index_today'))
           .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
           .layoutWeight(1)
         if (this.todayChecked) {
-          Text('\u4ECA\u65E5\u5DF2\u6253\u5361 \u2713')
+          Text($r('app.string.index_today_checked'))
             .fontSize(11)
             .fontColor(Color.White)
             .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -191,7 +157,7 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .padding({ top: 28, bottom: 28 })
       } else if (this.todayPoem === null) {
-        EmptyView({ title: '\u6682\u65E0\u63A8\u8350\u8BD7\u8BCD', subtitle: '\u8BF7\u7B49\u5F85\u9884\u7F6E\u6570\u636E\u5B8C\u6210' })
+        EmptyView({ title: $r('app.string.index_no_today'), subtitle: $r('app.string.index_no_today_subtitle') })
       } else {
         Column({ space: 14 }) {
           // 诗名（居中）
@@ -214,7 +180,7 @@ struct Index {
               .fontSize(13)
               .fontColor(this.darkMode ? '#CCCCCC' : '#666666')
             if (this.collected) {
-              Text('\u2605 \u5DF2\u6536\u85CF')
+              Text($r('app.string.index_collected'))
                 .fontSize(11)
                 .fontColor('#FF9800')
             }
@@ -242,7 +208,7 @@ struct Index {
           }
 
           Row({ space: 12 }) {
-            Button('\u67E5\u770B\u8BE6\u60C5')
+            Button($r('app.string.index_view_detail'))
               .fontSize(14)
               .height(36)
               .backgroundColor('#5D4F92')
@@ -257,7 +223,7 @@ struct Index {
                 params[Constant.PARAM_FROM] = Constant.ROUTE_INDEX;
                 router.pushUrl({ url: Constant.ROUTE_POEM_DETAIL, params: params });
               })
-            Button(this.todayChecked ? '\u5DF2\u6253\u5361' : '\u53BB\u6253\u5361')
+            Button(this.todayChecked ? $r('app.string.index_checked') : $r('app.string.index_go_checkin'))
               .fontSize(14)
               .height(36)
               .backgroundColor(this.todayChecked ? '#999999' : '#4CAF50')
@@ -281,7 +247,7 @@ struct Index {
   }
 
   @Builder
-  GridItem(icon: string, label: string, route: string, bgColor: string) {
+  GridItem(icon: string, label: ResourceStr, route: string, bgColor: string) {
     Column({ space: 8 }) {
       Text(icon)
         .fontSize(28)
@@ -294,7 +260,7 @@ struct Index {
     .padding({ top: 20, bottom: 16 })
     .alignItems(HorizontalAlign.Center)
     .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.darkMode ? '#1E1E1E' : Color.White)
+    .backgroundColor(this.darkMode ? '#1E1E1E' : bgColor)
     .borderRadius(14)
     .shadow({ radius: 4, color: '#0D000000', offsetY: 1 })
     .onClick(() => {

@@ -1,6 +1,8 @@
 import { router } from '@kit.ArkUI';
 import { Constant } from '../common/Constant';
 import { QuizDataHolder } from '../model/QuizDataHolder';
+import { PageHeader } from '../components/PageHeader';
+import { Theme } from '../common/Theme';
 
 @Entry
 @Component
@@ -18,6 +20,25 @@ struct QuizResult {
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
 
   aboutToAppear(): void {
+    // 路由参数优先（QuizReview 交卷路径），否则回退到静态数据类（QuizPage 交卷路径）
+    const params = router.getParams() as Record<string, Object> | undefined;
+    if (params !== undefined && params !== null
+      && params['score'] !== undefined && params['score'] !== null) {
+      this.score = this.numOf(params, 'score', 0);
+      this.total = this.numOf(params, 'total', 0);
+      this.questionCount = this.numOf(params, 'questionCount', 0);
+      this.recordId = this.numOf(params, Constant.PARAM_RECORD_ID, 0);
+      this.rateValue = this.total > 0 ? Math.round(this.score * 100 / this.total) : 0;
+      this.gradeText = QuizDataHolder.gradeTextOf(this.rateValue);
+      this.gradeColorValue = QuizDataHolder.gradeColorOf(this.rateValue);
+      const idsStr: string = this.strOf(params, Constant.PARAM_WRONG_IDS, '');
+      if (idsStr.length > 0) {
+        this.wrongIds = idsStr.split(',').map((s: string) => Number(s));
+      }
+      this.wrongCount = this.wrongIds.length;
+      this.correctCountValue = this.questionCount - this.wrongCount;
+      return;
+    }
     // 从静态数据类读取预计算好的结果
     this.score = QuizDataHolder.score;
     this.total = QuizDataHolder.total;
@@ -35,27 +56,26 @@ struct QuizResult {
     this.wrongCount = this.wrongIds.length;
   }
 
+  private numOf(params: Record<string, Object>, key: string, fallback: number): number {
+    const v: Object | undefined = params[key];
+    if (v === undefined || v === null) {
+      return fallback;
+    }
+    const n: number = Number(v);
+    return isNaN(n) ? fallback : n;
+  }
+
+  private strOf(params: Record<string, Object>, key: string, fallback: string): string {
+    const v: Object | undefined = params[key];
+    if (v === undefined || v === null) {
+      return fallback;
+    }
+    return `${v}`;
+  }
+
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('测验结果')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      PageHeader({ title: $r('app.string.page_quiz_result') })
 
       Scroll() {
         Column({ space: 20 }) {
@@ -134,7 +154,7 @@ struct QuizResult {
               .layoutWeight(1)
               .borderRadius(8)
               .onClick(() => {
-                router.pushUrl({ url: Constant.ROUTE_QUIZ_PAGE });
+                router.replaceUrl({ url: Constant.ROUTE_QUIZ_PAGE });
               })
             Button('测验记录')
               .fontSize(15)
@@ -155,7 +175,7 @@ struct QuizResult {
             .backgroundColor('#4CAF50')
             .borderRadius(8)
             .onClick(() => {
-              router.pushUrl({ url: Constant.ROUTE_INDEX });
+              router.replaceUrl({ url: Constant.ROUTE_INDEX });
             })
         }
         .width('100%')
@@ -166,7 +186,7 @@ struct QuizResult {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
   }
 
   @Builder

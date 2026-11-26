@@ -3,7 +3,9 @@ import { Constant } from '../common/Constant';
 import { QuizModel, QuizRecordDetail, QuizStats } from '../model/QuizModel';
 import { QuizRecord } from '../entity/QuizRecord';
 import { EmptyView } from '../components/EmptyView';
-import { Logger } from '../common/Logger';
+import { PageHeader } from '../components/PageHeader';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 import { ToastUtil } from '../common/ToastUtil';
 
 const TAG: string = 'QuizRecord';
@@ -26,19 +28,31 @@ struct QuizRecordPage {
       this.records = await QuizModel.listRecords();
       this.stats = await QuizModel.getStats();
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载测验记录失败');
     }
     this.loading = false;
   }
 
   async removeOne(id: number): Promise<void> {
-    await QuizModel.removeRecord(id);
-    await this.load();
+    try {
+      await QuizModel.removeRecord(id);
+      await this.load();
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'remove record', e, '删除测验记录失败');
+    }
   }
 
   async clearAll(): Promise<void> {
-    await QuizModel.clearRecords();
-    await this.load();
+    try {
+      const idx: number = await ToastUtil.confirm('清空测验记录', '将清空全部测验记录，操作不可恢复。确定继续？', '确认清空');
+      if (idx !== 1) {
+        return;
+      }
+      await QuizModel.clearRecords();
+      await this.load();
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'clear records', e, '清空测验记录失败');
+    }
   }
 
   async openRecord(item: QuizRecord): Promise<void> {
@@ -56,8 +70,7 @@ struct QuizRecordPage {
       params['createdAt'] = item.createdAt;
       router.pushUrl({ url: Constant.ROUTE_QUIZ_REVIEW, params: params });
     } catch (e) {
-      Logger.error(TAG, `open record failed: ${JSON.stringify(e)}`);
-      ToastUtil.show('打开记录失败，请稍后再试', 1500);
+      ErrorHandler.handle(TAG, 'open record', e, '打开记录失败，请稍后再试');
     }
   }
 
@@ -72,33 +85,15 @@ struct QuizRecordPage {
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('测验记录')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        if (this.records.length > 0) {
-          Text('清空')
-            .fontSize(14)
-            .fontColor('#F44336')
-            .onClick(() => {
-              this.clearAll();
-            })
+      PageHeader({
+        title: $r('app.string.page_quiz_record'),
+        rightText: $r('app.string.action_clear'),
+        hasRight: this.records.length > 0,
+        rightColor: '#F44336',
+        onRight: () => {
+          this.clearAll();
         }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      })
 
       if (this.loading) {
         Row() {
@@ -153,7 +148,7 @@ struct QuizRecordPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     
   }
 

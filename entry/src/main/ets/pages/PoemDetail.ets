@@ -7,7 +7,9 @@ import { Constant } from '../common/Constant';
 import { NoteItem } from '../components/NoteItem';
 import { ToastUtil } from '../common/ToastUtil';
 import { EmptyView } from '../components/EmptyView';
-import { Logger } from '../common/Logger';
+import { PageHeader } from '../components/PageHeader';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 import { router } from '@kit.ArkUI';
 
 const TAG: string = 'PoemDetail';
@@ -40,7 +42,7 @@ struct PoemDetail {
       this.notes = await NoteModel.getByPoem(this.poemId);
       this.collected = await CollectModel.isCollected(this.poemId);
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载诗词详情失败');
     }
     this.loading = false;
   }
@@ -80,44 +82,32 @@ struct PoemDetail {
       this.showEditor = false;
       this.notes = await NoteModel.getByPoem(this.poemId);
     } catch (e) {
-      Logger.error(TAG, `saveNote failed: ${JSON.stringify(e)}`);
-      ToastUtil.show('保存失败', 1500);
+      ErrorHandler.handle(TAG, 'saveNote', e, '保存笔记失败');
     }
   }
 
   async deleteNote(note: Note): Promise<void> {
-    await NoteModel.remove(note.id);
-    this.notes = await NoteModel.getByPoem(this.poemId);
-    ToastUtil.show('笔记已删除', 1500);
+    try {
+      await NoteModel.remove(note.id);
+      this.notes = await NoteModel.getByPoem(this.poemId);
+      ToastUtil.show('笔记已删除', 1500);
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'deleteNote', e, '删除笔记失败');
+    }
   }
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('诗词详情')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        Text(this.collected ? '★ 已收藏' : '☆ 收藏')
-          .fontSize(15)
-          .fontColor(this.collected ? '#FF9800' : '#999999')
-          .onClick(() => {
-            this.toggleCollect();
-          })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      PageHeader({
+        title: $r('app.string.page_poem_detail'),
+        rightText: this.collected ? '★ 已收藏' : '☆ 收藏',
+        hasRight: true,
+        rightFontSize: 15,
+        rightColor: this.collected ? '#FF9800' : '#999999',
+        onRight: () => {
+          this.toggleCollect();
+        }
+      })
 
       if (this.loading) {
         Row() {
@@ -217,7 +207,7 @@ struct PoemDetail {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     .bindContentCover(this.showEditor, this.EditorBuilder, { modalTransition: ModalTransition.NONE })
     
   }

@@ -4,15 +4,18 @@ import { Constant } from '../common/Constant';
 import { WrongItem } from '../components/WrongItem';
 import { ToastUtil } from '../common/ToastUtil';
 import { EmptyView } from '../components/EmptyView';
+import { PageHeader } from '../components/PageHeader';
 import { router } from '@kit.ArkUI';
-import { Logger } from '../common/Logger';
+import { Theme } from '../common/Theme';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { ArrayDataSource } from '../common/ArrayDataSource';
 
 const TAG: string = 'WrongBook';
 
 @Entry
 @Component
 struct WrongBook {
-  @State items: WrongQuestion[] = [];
+  private itemSource: ArrayDataSource<WrongQuestion> = new ArrayDataSource<WrongQuestion>();
   @State filterMastered: boolean = false;
   @State loading: boolean = true;
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
@@ -25,15 +28,15 @@ struct WrongBook {
         this.filterMastered = f as boolean;
       }
     }
-    await this.load();
+    // 由 onPageShow 统一触发加载，避免冷启动重复查询
   }
 
   async load(): Promise<void> {
     this.loading = true;
     try {
-      this.items = await WrongModel.listAll(this.filterMastered);
+      this.itemSource.setData(await WrongModel.listAll(this.filterMastered));
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载错题本失败');
     }
     this.loading = false;
   }
@@ -51,13 +54,21 @@ struct WrongBook {
   }
 
   async clearAll(): Promise<void> {
-    await WrongModel.clearAll();
-    await this.load();
-    ToastUtil.show('错题本已清空', 1200);
+    try {
+      const idx: number = await ToastUtil.confirm('清空错题本', '将清空全部错题记录，操作不可恢复。确定继续？', '确认清空');
+      if (idx !== 1) {
+        return;
+      }
+      await WrongModel.clearAll();
+      await this.load();
+      ToastUtil.show('错题本已清空', 1200);
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'clear wrong book', e, '清空错题本失败');
+    }
   }
 
   async startPractice(): Promise<void> {
-    if (this.items.length === 0) {
+    if (this.itemSource.totalCount() === 0) {
       ToastUtil.show('当前没有可重练的错题', 1500);
       return;
     }
@@ -66,33 +77,16 @@ struct WrongBook {
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('错题本')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        if (this.items.length > 0) {
-          Text('清空')
-            .fontSize(14)
-            .fontColor('#F44336')
-            .onClick(() => {
-              this.clearAll();
-            })
+      PageHeader({
+        title: $r('app.string.page_wrong_book'),
+        rightText: $r('app.string.action_clear'),
+        hasRight: this.itemSource.totalCount() > 0,
+        rightColor: '#F44336',
+        bottomPadding: 8,
+        onRight: () => {
+          this.clearAll();
         }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+      })
 
       Row({ space: 12 }) {
         Text('全部')
@@ -115,7 +109,7 @@ struct WrongBook {
             this.filterMastered = true;
             this.load();
           })
-        Text(`共 ${this.items.length} 题`)
+        Text(`共 ${this.itemSource.totalCount()} 题`)
           .fontSize(12)
           .fontColor('#999999')
           .layoutWeight(1)
@@ -133,7 +127,7 @@ struct WrongBook {
         }
         .width('100%')
         .padding({ top: 50 })
-      } else if (this.items.length === 0) {
+      } else if (this.itemSource.totalCount() === 0) {
         EmptyView({
           title: this.filterMastered ? '没有未掌握的错题' : '错题本是空的',
           subtitle: '完成测验后，答错的题目会自动收进这里',
@@ -146,7 +140,7 @@ struct WrongBook {
       } else {
         Column({ space: 0 }) {
           List({ space: 12 }) {
-            ForEach(this.items, (w: WrongQuestion) => {
+            LazyForEach(this.itemSource, (w: WrongQuestion) => {
               ListItem() {
                 WrongItem({
                   wrong: w,
@@ -169,7 +163,7 @@ struct WrongBook {
         .width('100%')
         .alignItems(HorizontalAlign.Center)
 
-        Button(`从错题重练（${this.items.length} 题）`)
+        Button(`从错题重练（${this.itemSource.totalCount()} 题）`)
           .fontSize(15)
           .height(46)
           .width('calc(100% - 32px)')
@@ -182,7 +176,7 @@ struct WrongBook {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     
   }
 

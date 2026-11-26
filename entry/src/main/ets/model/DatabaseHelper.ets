@@ -70,8 +70,8 @@ const CREATE_SEARCH_HISTORY: string = `CREATE TABLE IF NOT EXISTS ${Constant.TAB
   created_at INTEGER NOT NULL DEFAULT 0
 )`;
 
-const CREATE_INDEX_COLLECT: string =
-  `CREATE INDEX IF NOT EXISTS idx_collect_poem ON ${Constant.TABLE_COLLECT}(poem_id)`;
+const CREATE_UNIQUE_INDEX_COLLECT: string =
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_collect_poem ON ${Constant.TABLE_COLLECT}(poem_id)`;
 const CREATE_INDEX_CHECKIN: string =
   `CREATE INDEX IF NOT EXISTS idx_checkin_date ON ${Constant.TABLE_CHECKIN}(check_date)`;
 const CREATE_INDEX_CHECKIN_POEM: string =
@@ -84,6 +84,7 @@ const CREATE_INDEX_WRONG: string =
 export class DatabaseHelper {
   private static instance: DatabaseHelper | null = null;
   private store: relationalStore.RdbStore | null = null;
+  private initPromise: Promise<void> | null = null;
 
   static getInstance(): DatabaseHelper {
     if (DatabaseHelper.instance === null) {
@@ -100,35 +101,63 @@ export class DatabaseHelper {
   }
 
   async init(context: common.Context): Promise<void> {
-    if (this.store !== null) {
-      return;
+    if (this.initPromise === null) {
+      this.initPromise = this.doInit(context);
     }
+    await this.initPromise;
+  }
+
+  private async doInit(context: common.Context): Promise<void> {
     try {
       const config: relationalStore.StoreConfig = {
         name: Constant.DB_NAME,
         securityLevel: relationalStore.SecurityLevel.S1
       };
-      this.store = await relationalStore.getRdbStore(context, config);
-      await this.createTables();
-      Logger.info(TAG, 'RDB initialized, tables created');
+      const store: relationalStore.RdbStore = await relationalStore.getRdbStore(context, config);
+      await this.enableForeignKeys(store);
+      await this.createTables(store);
+      await this.migrate(store);
+      Logger.info(TAG, `RDB initialized, version=${store.version}`);
+      // 建表 / 迁移全部成功后才对外可见，避免并发查询读到半成品库
+      this.store = store;
     } catch (e) {
+      this.store = null;
+      this.initPromise = null;
       Logger.error(TAG, `RDB init failed: ${JSON.stringify(e)}`);
       throw new Error(`RDB init failed: ${e instanceof Error ? e.message : JSON.stringify(e)}`);
     }
   }
 
-  private async createTables(): Promise<void> {
-    if (this.store === null) {
-      return;
+  private async enableForeignKeys(store: relationalStore.RdbStore): Promise<void> {
+    try {
+      await store.executeSql('PRAGMA foreign_keys = ON');
+    } catch (e) {
+      Logger.warn(TAG, `enable foreign keys failed: ${JSON.stringify(e)}`);
     }
+  }
+
+  private async createTables(store: relationalStore.RdbStore): Promise<void> {
     const statements: string[] = [
       CREATE_POEM, CREATE_COLLECT, CREATE_CHECKIN, CREATE_POEM_NOTE,
       CREATE_QUIZ_RECORD, CREATE_QUIZ_RECORD_DETAIL, CREATE_WRONG_QUESTION, CREATE_SEARCH_HISTORY,
-      CREATE_INDEX_COLLECT, CREATE_INDEX_CHECKIN, CREATE_INDEX_CHECKIN_POEM,
+      CREATE_INDEX_CHECKIN, CREATE_INDEX_CHECKIN_POEM,
       CREATE_INDEX_NOTE, CREATE_INDEX_WRONG
     ];
     for (const sql of statements) {
-      await this.store.executeSql(sql);
+      await store.executeSql(sql);
+    }
+  }
+
+  private async migrate(store: relationalStore.RdbStore): Promise<void> {
+    const current: number = store.version;
+    if (current < 2) {
+      await store.executeSql(
+        `DELETE FROM ${Constant.TABLE_COLLECT} WHERE id NOT IN (SELECT MIN(id) FROM ${Constant.TABLE_COLLECT} GROUP BY poem_id)`);
+      await store.executeSql('DROP INDEX IF EXISTS idx_collect_poem');
+      await store.executeSql(CREATE_UNIQUE_INDEX_COLLECT);
+    }
+    if (current < Constant.DB_VERSION) {
+      store.version = Constant.DB_VERSION;
     }
   }
 

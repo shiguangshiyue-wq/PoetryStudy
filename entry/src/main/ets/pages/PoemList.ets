@@ -5,18 +5,23 @@ import { CollectModel } from '../model/CollectModel';
 import { Constant } from '../common/Constant';
 import { PoemCard } from '../components/PoemCard';
 import { EmptyView } from '../components/EmptyView';
+import { PageHeader } from '../components/PageHeader';
 import { Logger } from '../common/Logger';
+import { ArrayDataSource } from '../common/ArrayDataSource';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 
 const TAG: string = 'PoemList';
 
 @Entry
 @Component
 struct PoemList {
-  @State poems: Poem[] = [];
+  private poemSource: ArrayDataSource<Poem> = new ArrayDataSource<Poem>();
+  private loadSeq: number = 0;
   @State collectedIds: number[] = [];
   @State page: number = 0;
   @State hasMore: boolean = true;
-  @State loading: boolean = false;
+  @State loading: boolean = true;
   @State dynasties: string[] = [];
   @State authors: string[] = [];
   @State selectedDynasty: string = '';
@@ -41,43 +46,65 @@ struct PoemList {
   }
 
   async reload(): Promise<void> {
+    // 使在途查询失效，并释放 loading 让本次加载能立即启动
+    this.loadSeq++;
     this.page = 0;
     this.hasMore = true;
-    this.poems = [];
+    this.loading = false;
+    this.poemSource.clear();
     await this.loadMore();
     await this.refreshCollected();
   }
 
   async refreshCollected(): Promise<void> {
-    this.collectedIds = await CollectModel.getAllPoemIds();
+    const ids: number[] = await CollectModel.getAllPoemIds();
+    if (ids.join(',') !== this.collectedIds.join(',')) {
+      this.collectedIds = ids;
+      this.poemSource.notifyDataReload();
+    }
   }
 
   async loadMore(): Promise<void> {
     if (this.loading || !this.hasMore) {
       return;
     }
+    // 请求快照：切筛选后旧请求的结果一律丢弃，避免旧数据回填 / page 错位
+    const seq: number = this.loadSeq;
+    const pageNum: number = this.page;
+    const dynasty: string = this.selectedDynasty;
+    const author: string = this.selectedAuthor;
     this.loading = true;
     try {
-      const batch: Poem[] = await PoemModel.queryPage(this.page, this.selectedDynasty, this.selectedAuthor);
-      if (batch.length < Constant.PAGE_SIZE) {
-        this.hasMore = false;
+      const batch: Poem[] = await PoemModel.queryPage(pageNum, dynasty, author);
+      if (seq === this.loadSeq) {
+        if (batch.length < Constant.PAGE_SIZE) {
+          this.hasMore = false;
+        }
+        if (pageNum === 0) {
+          this.poemSource.setData(batch);
+        } else {
+          this.poemSource.appendData(batch);
+        }
+        this.page = pageNum + 1;
+        if (dynasty.length > 0) {
+          this.authors = await PoemModel.getAuthors(dynasty);
+        } else {
+          this.authors = [];
+        }
+        Logger.info(TAG, `loadMore page=${this.page} size=${batch.length}`);
       }
-      if (this.page === 0) {
-        this.poems = batch;
-      } else {
-        this.poems = this.poems.concat(batch);
-      }
-      this.page = this.page + 1;
-      if (this.selectedDynasty.length > 0) {
-        this.authors = await PoemModel.getAuthors(this.selectedDynasty);
-      } else {
-        this.authors = [];
-      }
-      Logger.info(TAG, `loadMore page=${this.page} size=${batch.length}`);
     } catch (e) {
-      Logger.error(TAG, `loadMore failed: ${JSON.stringify(e)}`);
+      if (seq === this.loadSeq) {
+        ErrorHandler.handle(TAG, 'loadMore', e, '加载诗词失败');
+      }
     }
-    this.loading = false;
+    if (seq === this.loadSeq) {
+      this.loading = false;
+    }
+  }
+
+  private hasFilter(): boolean {
+    return this.selectedDynasty.length > 0 || this.selectedAuthor.length > 0;
   }
 
   async clearFilter(): Promise<void> {
@@ -89,31 +116,15 @@ struct PoemList {
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('诗词列表')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        Text('筛选')
-          .fontSize(14)
-          .fontColor(this.showFilter || this.selectedDynasty.length > 0 ? '#5D4F92' : '#666666')
-          .onClick(() => {
-            this.showFilter = !this.showFilter;
-          })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      PageHeader({
+        title: $r('app.string.page_poem_list'),
+        rightText: $r('app.string.action_filter'),
+        hasRight: true,
+        rightColor: this.showFilter || this.selectedDynasty.length > 0 ? '#5D4F92' : '#666666',
+        onRight: () => {
+          this.showFilter = !this.showFilter;
+        }
+      })
 
       if (this.showFilter) {
         this.FilterBuilder()
@@ -157,19 +168,23 @@ struct PoemList {
         .padding({ left: 16, right: 16, bottom: 8 })
       }
 
-      if (this.poems.length === 0 && !this.loading) {
+      if (this.poemSource.totalCount() === 0 && !this.loading) {
         EmptyView({
-          title: '没有符合条件的诗词',
-          subtitle: '试试切换朝代或作者筛选',
-          actionText: '清空筛选',
+          title: this.hasFilter() ? '没有符合条件的诗词' : '暂时没有诗词',
+          subtitle: this.hasFilter() ? '试试切换朝代或作者筛选' : '数据可能还没准备好，稍后重试',
+          actionText: this.hasFilter() ? '清空筛选' : '重新加载',
           onAction: () => {
-            this.clearFilter();
+            if (this.hasFilter()) {
+              this.clearFilter();
+            } else {
+              this.reload();
+            }
           }
         }).width('100%')
         .padding({ top: 120 })
       } else {
         List({ space: 12 }) {
-          ForEach(this.poems, (p: Poem, idx: number) => {
+          LazyForEach(this.poemSource, (p: Poem, idx: number) => {
             ListItem() {
               PoemCard({
                 poem: p,
@@ -219,7 +234,7 @@ struct PoemList {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     
   }
 
@@ -282,6 +297,6 @@ struct PoemList {
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 12 })
     .backgroundColor(this.darkMode ? '#1E1E1E' : Color.White)
-    .border({ width: { bottom: 1 }, color: '#E5E5E5' })
+    .border({ width: { bottom: 1 }, color: this.darkMode ? '#333333' : '#E5E5E5' })
   }
 }

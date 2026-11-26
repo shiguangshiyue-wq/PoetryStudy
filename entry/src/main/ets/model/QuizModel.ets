@@ -4,12 +4,10 @@ import { QuizRecord } from '../entity/QuizRecord';
 import { Poem } from '../entity/Poem';
 import { Constant } from '../common/Constant';
 import { IdUtil } from '../common/IdUtil';
-import { Logger } from '../common/Logger';
-
-const TAG: string = 'QuizModel';
 
 export class QuizStats {
   avgRate: number = 0;
+  maxRate: number = 0;
   maxScore: number = 0;
   maxTotal: number = 0;
   count: number = 0;
@@ -32,24 +30,23 @@ export class QuizModel {
   static async saveRecord(score: number, total: number,
     questionsJson: string = '', answersJson: string = ''): Promise<number> {
     const store: relationalStore.RdbStore = QuizModel.getStore();
-    const values: relationalStore.ValuesBucket = {
-      'score': score,
-      'total': total,
-      'created_at': Date.now()
-    };
-    const recordId: number = await store.insert(Constant.TABLE_QUIZ_RECORD, values);
-    if (recordId > 0 && questionsJson.length > 0) {
-      const detail: relationalStore.ValuesBucket = {
-        'record_id': recordId,
-        'questions_json': questionsJson,
-        'answers_json': answersJson
+    let recordId: number = 0;
+    await DatabaseHelper.getInstance().runInTransaction(async () => {
+      const values: relationalStore.ValuesBucket = {
+        'score': score,
+        'total': total,
+        'created_at': Date.now()
       };
-      try {
+      recordId = await store.insert(Constant.TABLE_QUIZ_RECORD, values);
+      if (recordId > 0 && questionsJson.length > 0) {
+        const detail: relationalStore.ValuesBucket = {
+          'record_id': recordId,
+          'questions_json': questionsJson,
+          'answers_json': answersJson
+        };
         await store.insert(Constant.TABLE_QUIZ_RECORD_DETAIL, detail);
-      } catch (e) {
-        Logger.error(TAG, `save record detail failed: ${JSON.stringify(e)}`);
       }
-    }
+    });
     return recordId;
   }
 
@@ -89,15 +86,21 @@ export class QuizModel {
   }
 
   static async removeRecord(id: number): Promise<void> {
-    await QuizModel.getStore().executeSql(
-      'DELETE FROM quiz_record_detail WHERE record_id = ?', [`${id}`]);
-    await QuizModel.getStore().executeSql(
-      'DELETE FROM quiz_record WHERE id = ?', [`${id}`]);
+    const store: relationalStore.RdbStore = QuizModel.getStore();
+    await DatabaseHelper.getInstance().runInTransaction(async () => {
+      await store.executeSql(
+        'DELETE FROM quiz_record_detail WHERE record_id = ?', [`${id}`]);
+      await store.executeSql(
+        'DELETE FROM quiz_record WHERE id = ?', [`${id}`]);
+    });
   }
 
   static async clearRecords(): Promise<void> {
-    await QuizModel.getStore().executeSql('DELETE FROM quiz_record_detail');
-    await QuizModel.getStore().executeSql('DELETE FROM quiz_record');
+    const store: relationalStore.RdbStore = QuizModel.getStore();
+    await DatabaseHelper.getInstance().runInTransaction(async () => {
+      await store.executeSql('DELETE FROM quiz_record_detail');
+      await store.executeSql('DELETE FROM quiz_record');
+    });
   }
 
   static async getStats(): Promise<QuizStats> {
@@ -112,15 +115,11 @@ export class QuizModel {
       }
       const maxRateIdx: number = rs.getColumnIndex('max_rate');
       if (!rs.isColumnNull(maxRateIdx)) {
-        const maxRate: number = rs.getDouble(maxRateIdx);
-        stats.maxScore = Math.round(maxRate * 100);
+        stats.maxRate = rs.getDouble(maxRateIdx);
       }
       const maxScoreIdx: number = rs.getColumnIndex('max_score');
       if (!rs.isColumnNull(maxScoreIdx)) {
-        const rawMaxScore: number = rs.getLong(maxScoreIdx);
-        if (stats.maxScore === 0 && rawMaxScore > 0) {
-          stats.maxScore = rawMaxScore;
-        }
+        stats.maxScore = rs.getLong(maxScoreIdx);
       }
       const maxTotalIdx: number = rs.getColumnIndex('max_total');
       if (!rs.isColumnNull(maxTotalIdx)) {
@@ -129,9 +128,6 @@ export class QuizModel {
       stats.count = rs.getLong(rs.getColumnIndex('cnt'));
     }
     rs.close();
-    if (stats.maxTotal > 0 && stats.maxScore > stats.maxTotal) {
-      stats.maxTotal = stats.maxScore;
-    }
     return stats;
   }
 

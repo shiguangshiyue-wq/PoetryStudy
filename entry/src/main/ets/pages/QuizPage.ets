@@ -5,11 +5,14 @@ import { WrongQuestion } from '../entity/WrongQuestion';
 import { Poem } from '../entity/Poem';
 import { Constant } from '../common/Constant';
 import { QuizItem } from '../components/QuizItem';
+import { PageHeader } from '../components/PageHeader';
 import { ToastUtil } from '../common/ToastUtil';
 import { EmptyView } from '../components/EmptyView';
 import { QuizDataHolder } from '../model/QuizDataHolder';
 import { router } from '@kit.ArkUI';
 import { Logger } from '../common/Logger';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 
 const TAG: string = 'QuizPage';
 
@@ -21,13 +24,58 @@ struct QuizPage {
   @State generating: boolean = true;
   @State submitted: boolean = false;
   @State showConfirmDialog: boolean = false;
+  @State remainingSeconds: number = Constant.QUIZ_TIME_LIMIT_SECOND;
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
+  private timerId: number = -1;
+  private destroyed: boolean = false;
 
   async aboutToAppear(): Promise<void> {
     await this.generateQuiz();
   }
 
+  private startTimer(reset: boolean = true): void {
+    this.stopTimer();
+    if (reset) {
+      this.remainingSeconds = Constant.QUIZ_TIME_LIMIT_SECOND;
+    }
+    this.timerId = setInterval(() => {
+      if (this.destroyed) {
+        this.stopTimer();
+        return;
+      }
+      if (this.submitted) {
+        this.stopTimer();
+        return;
+      }
+      if (this.remainingSeconds <= 1) {
+        this.remainingSeconds = 0;
+        this.stopTimer();
+        this.showConfirmDialog = false;
+        ToastUtil.show('答题时间到，自动交卷', 2000);
+        this.doSubmit();
+      } else {
+        this.remainingSeconds = this.remainingSeconds - 1;
+      }
+    }, 1000);
+  }
+
+  private stopTimer(): void {
+    if (this.timerId >= 0) {
+      clearInterval(this.timerId);
+      this.timerId = -1;
+    }
+  }
+
+  private formatRemaining(): string {
+    const m: number = Math.floor(this.remainingSeconds / 60);
+    const s: number = this.remainingSeconds % 60;
+    const mm: string = m < 10 ? `0${m}` : `${m}`;
+    const ss: string = s < 10 ? `0${s}` : `${s}`;
+    return `${mm}:${ss}`;
+  }
+
   async generateQuiz(): Promise<void> {
+    this.stopTimer();
     this.generating = true;
     this.questions = [];
     this.answers = [];
@@ -39,6 +87,11 @@ struct QuizPage {
         return;
       }
       const dynasties: string[] = await PoemModel.getDynasties();
+      const authors: string[] = await PoemModel.getAuthors();
+      // 页面已销毁则丢弃本次生成，避免在已销毁组件上启动定时器
+      if (this.destroyed) {
+        return;
+      }
       const qs: QuizQuestion[] = [];
       const ans: number[] = [];
       const types: string[] = [Constant.QUESTION_TYPE_FILL, Constant.QUESTION_TYPE_AUTHOR, Constant.QUESTION_TYPE_DYNASTY];
@@ -55,36 +108,34 @@ struct QuizPage {
         }
         if (q !== null) {
           q.id = QuizModel.newQuestionId();
-          q.options = this.buildOptions(q, p, poems, dynasties);
+          q.options = this.buildOptions(q, p, poems, dynasties, authors);
           qs.push(q);
           ans.push(-1);
         }
       }
       this.questions = qs;
       this.answers = ans;
+      if (qs.length > 0) {
+        this.startTimer();
+      }
       Logger.info(TAG, `generated ${qs.length} questions`);
     } catch (e) {
-      Logger.error(TAG, `generate failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'generate', e, '生成题目失败，请重试');
     }
     this.generating = false;
   }
 
-  private buildOptions(q: QuizQuestion, poem: Poem, poems: Poem[], dynasties: string[]): string[] {
+  private buildOptions(q: QuizQuestion, poem: Poem, poems: Poem[], dynasties: string[], authors: string[]): string[] {
     const correct: string = q.correctAnswer;
     const pool: Set<string> = new Set<string>();
     pool.add(correct);
     if (q.type === Constant.QUESTION_TYPE_AUTHOR) {
-      for (const p of poems) {
-        if (p.author !== correct && p.dynasty === poem.dynasty) {
-          pool.add(p.author);
+      for (const a of authors) {
+        if (a !== correct) {
+          pool.add(a);
         }
-      }
-      for (const p of poems) {
         if (pool.size >= 4) {
           break;
-        }
-        if (p.author !== correct) {
-          pool.add(p.author);
         }
       }
     } else if (q.type === Constant.QUESTION_TYPE_DYNASTY) {
@@ -119,9 +170,6 @@ struct QuizPage {
         }
       }
     }
-    while (pool.size < 4) {
-      pool.add(`干扰项${pool.size}`);
-    }
     const arr: string[] = Array.from(pool).slice(0, 4);
     for (let i = arr.length - 1; i > 0; i--) {
       const j: number = Math.floor(Math.random() * (i + 1));
@@ -130,6 +178,11 @@ struct QuizPage {
       arr[j] = tmp;
     }
     return arr;
+  }
+
+  aboutToDisappear(): void {
+    this.destroyed = true;
+    this.stopTimer();
   }
 
   onSelectOption(qIdx: number, optIdx: number): void {
@@ -161,9 +214,14 @@ struct QuizPage {
   }
 
   async doSubmit(): Promise<void> {
+    if (this.submitted) {
+      return;
+    }
+    this.stopTimer();
+    this.showConfirmDialog = false;
     this.submitted = true;
     let score: number = 0;
-    const wrongIds: number[] = [];
+    const wrongList: WrongQuestion[] = [];
     for (let i = 0; i < this.questions.length; i++) {
       const q: QuizQuestion = this.questions[i];
       const optIdx: number = this.answers[i];
@@ -181,35 +239,48 @@ struct QuizPage {
         w.correctAnswer = q.correctAnswer;
         w.mastered = false;
         w.createdAt = Date.now();
-        const rowId: number = await WrongModel.add(w);
-        if (rowId > 0) {
-          wrongIds.push(rowId);
-        }
+        wrongList.push(w);
       }
     }
     const total: number = this.questions.length * Constant.QUIZ_SCORE_PER_QUESTION;
     const questionsJson: string = JSON.stringify(this.questions);
     const answersJson: string = JSON.stringify(this.answers);
-    const recordId: number = await QuizModel.saveRecord(score, total, questionsJson, answersJson);
+    let recordId: number = 0;
+    try {
+      recordId = await QuizModel.saveRecord(score, total, questionsJson, answersJson);
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'save record', e, '保存测验记录失败，请重试');
+      this.submitted = false;
+      // 恢复剩余倒计时，避免保存失败后失去限时保护
+      if (this.remainingSeconds > 0 && !this.destroyed) {
+        this.startTimer(false);
+      }
+      return;
+    }
+    if (this.destroyed) {
+      return;
+    }
+    // 记录落库成功后再写错题，失败也不会留下"没有记录的孤儿错题"，重试也不会重复
+    const wrongIds: number[] = [];
+    try {
+      for (const w of wrongList) {
+        const rowId: number = await WrongModel.add(w);
+        if (rowId > 0) {
+          wrongIds.push(rowId);
+        }
+      }
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'save wrong questions', e, '错题写入失败，可在错题本重练');
+    }
+    if (this.destroyed) {
+      return;
+    }
     // 预计算所有结果值
     const qc: number = this.questions.length;
     const rateVal: number = total > 0 ? Math.round(score * 100 / total) : 0;
-    let gradeTxt: string = '';
-    let gradeClr: string = '#4CAF50';
-    if (rateVal >= 90) {
-      gradeTxt = '优秀 🎉';
-      gradeClr = '#4CAF50';
-    } else if (rateVal >= 80) {
-      gradeTxt = '良好 👍';
-      gradeClr = '#4CAF50';
-    } else if (rateVal >= 60) {
-      gradeTxt = '及格 💪';
-      gradeClr = '#FF9800';
-    } else {
-      gradeTxt = '继续加油 📚';
-      gradeClr = '#F44336';
-    }
-    const correctCnt: number = qc - wrongIds.length;
+    const gradeTxt: string = QuizDataHolder.gradeTextOf(rateVal);
+    const gradeClr: string = QuizDataHolder.gradeColorOf(rateVal);
+    const correctCnt: number = qc - wrongList.length;
     // 通过静态数据类传递结果
     QuizDataHolder.score = score;
     QuizDataHolder.total = total;
@@ -226,31 +297,19 @@ struct QuizPage {
   build() {
     Stack() {
       Column({ space: 0 }) {
-        Row({ space: 12 }) {
-          Text('‹')
-            .fontSize(22)
-            .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-            .width(36)
-            .height(36)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              router.back();
-            })
-          Text('诗词测验')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-            .layoutWeight(1)
-          Text('重新出题')
-            .fontSize(13)
-            .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-            .onClick(() => {
-              this.generateQuiz();
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+        PageHeader({
+          title: $r('app.string.page_quiz'),
+          rightText: $r('app.string.action_retry_quiz'),
+          hasRight: true,
+          rightFontSize: 13,
+          bottomPadding: 8,
+          onRight: () => {
+            if (this.submitted) {
+              return;
+            }
+            this.generateQuiz();
+          }
+        })
 
         if (this.generating) {
           Column({ space: 14 }) {
@@ -278,6 +337,10 @@ struct QuizPage {
                   .fontSize(13)
                   .fontColor(this.darkMode ? '#CCCCCC' : '#666666')
                   .layoutWeight(1)
+                Text(this.formatRemaining())
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.remainingSeconds <= 60 ? '#F44336' : this.darkMode ? '#B39DDB' : '#5D4F92')
                 Text(`已答 ${this.answeredCount()} / ${this.questions.length}`)
                   .fontSize(13)
                   .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
@@ -325,7 +388,7 @@ struct QuizPage {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+      .backgroundColor(Theme.pageBg(this.darkMode))
 
       // 确认交卷弹窗
       if (this.showConfirmDialog) {

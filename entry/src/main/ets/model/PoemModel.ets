@@ -3,6 +3,7 @@ import { DatabaseHelper } from './DatabaseHelper';
 import { Poem } from '../entity/Poem';
 import { Constant } from '../common/Constant';
 import { Logger } from '../common/Logger';
+import { SqlUtil } from '../common/SqlUtil';
 
 const TAG: string = 'PoemModel';
 
@@ -21,7 +22,7 @@ export class PoemModel {
   }
 
   static escapeLike(input: string): string {
-    return input.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+    return SqlUtil.escapeLike(input);
   }
 
   static async countAll(): Promise<number> {
@@ -60,14 +61,20 @@ export class PoemModel {
     return list.length > 0 ? list[0] : null;
   }
 
-  static async search(keyword: string): Promise<Poem[]> {
+  static async search(keyword: string, limit: number = 0): Promise<Poem[]> {
     const kw: string = keyword.trim();
     if (kw.length === 0) {
       return [];
     }
     const like: string = `%${PoemModel.escapeLike(kw)}%`;
-    const sql: string = `SELECT * FROM poem WHERE title LIKE ? OR author LIKE ? OR content LIKE ? ORDER BY id`;
-    const rs: relationalStore.ResultSet = await PoemModel.getStore().querySql(sql, [like, like, like]);
+    let sql: string =
+      `SELECT * FROM poem WHERE title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' ORDER BY id`;
+    const args: string[] = [like, like, like];
+    if (limit > 0) {
+      sql += ' LIMIT ?';
+      args.push(`${limit}`);
+    }
+    const rs: relationalStore.ResultSet = await PoemModel.getStore().querySql(sql, args);
     return PoemModel.readList(rs);
   }
 
@@ -100,10 +107,13 @@ export class PoemModel {
   }
 
   static async getTodayPoem(): Promise<Poem | null> {
-    const days: number = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+    // 用"本地零点"算天数序号，否则 UTC+8 会在早上 8 点才换诗，
+    // 导致今日推荐与 checkin.check_date（本地日期）错位
+    const days: number = Math.floor(new Date().setHours(0, 0, 0, 0) / (24 * 60 * 60 * 1000));
     // 一次 SQL 查询完成：COUNT + MOD 算出偏移量，直接取目标行
+    // MAX(COUNT,1) 防止 COUNT=0 时出现 x % 0 -> NULL，SQLite 对 OFFSET NULL 会抛 datatype mismatch
     const sql: string =
-      'SELECT * FROM poem ORDER BY id LIMIT 1 OFFSET (? % CAST((SELECT COUNT(*) FROM poem) AS INTEGER))';
+      'SELECT * FROM poem ORDER BY id LIMIT 1 OFFSET (? % MAX((SELECT COUNT(*) FROM poem), 1))';
     const rs: relationalStore.ResultSet = await PoemModel.getStore().querySql(sql, [`${days}`]);
     const list: Poem[] = PoemModel.readList(rs);
     return list.length > 0 ? list[0] : null;

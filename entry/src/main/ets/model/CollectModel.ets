@@ -21,15 +21,13 @@ export class CollectModel {
   }
 
   static async add(poemId: number): Promise<boolean> {
-    if (await CollectModel.isCollected(poemId)) {
-      return false;
-    }
     const values: relationalStore.ValuesBucket = {
       'poem_id': poemId,
       'created_at': Date.now()
     };
-    await CollectModel.getStore().insert(Constant.TABLE_COLLECT, values);
-    return true;
+    const rowId: number = await CollectModel.getStore().insert(
+      Constant.TABLE_COLLECT, values, relationalStore.ConflictResolution.ON_CONFLICT_IGNORE);
+    return rowId > 0;
   }
 
   static async remove(poemId: number): Promise<void> {

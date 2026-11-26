@@ -1,6 +1,6 @@
 export class Constant {
   static readonly DB_NAME: string = 'poem_study.db';
-  static readonly DB_VERSION: number = 1;
+  static readonly DB_VERSION: number = 2;
 
   static readonly TABLE_POEM: string = 'poem';
   static readonly TABLE_COLLECT: string = 'collect';

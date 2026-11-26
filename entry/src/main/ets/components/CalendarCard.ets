@@ -9,6 +9,7 @@ export struct CalendarCard {
   @Link currentMonth: number;
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
   onDayClick: (dateStr: string) => void = () => {};
+  onMonthChange: () => void = () => {};
 
   build() {
     Column({ space: 12 }) {
@@ -26,6 +27,7 @@ export struct CalendarCard {
             } else {
               this.currentMonth = this.currentMonth - 1;
             }
+            this.onMonthChange();
           })
         Text(`${this.currentYear} 年 ${this.currentMonth} 月`)
           .fontSize(16)
@@ -46,6 +48,7 @@ export struct CalendarCard {
             } else {
               this.currentMonth = this.currentMonth + 1;
             }
+            this.onMonthChange();
           })
       }
       .width('100%')

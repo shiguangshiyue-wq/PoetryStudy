@@ -7,7 +7,9 @@ import { DatabaseHelper } from '../model/DatabaseHelper';
 import { PreferencesUtil } from '../common/PreferencesUtil';
 import { Constant } from '../common/Constant';
 import { router } from '@kit.ArkUI';
-import { Logger } from '../common/Logger';
+import { PageHeader } from '../components/PageHeader';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 import { ToastUtil } from '../common/ToastUtil';
 
 const TAG: string = 'Mine';
@@ -23,13 +25,6 @@ struct Mine {
   @State wrongUnmastered: number = 0;
   @State clearing: boolean = false;
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
-
-  async aboutToAppear(): Promise<void> {
-    await this.load();
-    const dark: boolean = await PreferencesUtil.getInstance()
-      .getBoolean(Constant.STORAGE_DARK_MODE, false);
-    this.darkMode = dark;
-  }
 
   async load(): Promise<void> {
     try {
@@ -48,7 +43,7 @@ struct Mine {
       this.wrongUnmastered = await WrongModel.countUnmastered();
       
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载个人数据失败');
     }
   }
 
@@ -71,8 +66,7 @@ struct Mine {
         await this.load();
         ToastUtil.show('已清空业务数据', 2000);
       } catch (e) {
-        Logger.error(TAG, `clear failed: ${JSON.stringify(e)}`);
-        ToastUtil.show('清空失败', 2000);
+        ErrorHandler.handle(TAG, 'clear', e, '清空失败');
       }
       this.clearing = false;
     }
@@ -80,25 +74,7 @@ struct Mine {
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('个人中心')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      PageHeader({ title: $r('app.string.page_mine') })
 
       Scroll() {
         Column({ space: 16 }) {
@@ -114,7 +90,7 @@ struct Mine {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
     
   }
 

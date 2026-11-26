@@ -2,9 +2,12 @@ import { NoteWithPoem } from '../entity/Note';
 import { NoteModel } from '../model/NoteModel';
 import { Constant } from '../common/Constant';
 import { EmptyView } from '../components/EmptyView';
+import { PageHeader } from '../components/PageHeader';
 import { ToastUtil } from '../common/ToastUtil';
 import { router } from '@kit.ArkUI';
-import { Logger } from '../common/Logger';
+import { ArrayDataSource } from '../common/ArrayDataSource';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 
 const TAG: string = 'NoteList';
 
@@ -81,20 +84,16 @@ struct NoteRow {
 @Entry
 @Component
 struct NoteList {
-  @State items: NoteWithPoem[] = [];
+  private itemSource: ArrayDataSource<NoteWithPoem> = new ArrayDataSource<NoteWithPoem>();
   @State loading: boolean = true;
   @StorageLink(Constant.STORAGE_DARK_MODE) darkMode: boolean = false;
-
-  async aboutToAppear(): Promise<void> {
-    await this.load();
-  }
 
   async load(): Promise<void> {
     this.loading = true;
     try {
-      this.items = await NoteModel.listAll();
+      this.itemSource.setData(await NoteModel.listAll());
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载笔记失败');
     }
     this.loading = false;
   }
@@ -105,35 +104,19 @@ struct NoteList {
       await this.load();
       ToastUtil.show('笔记已删除', 1500);
     } catch (e) {
-      Logger.error(TAG, `delete failed: ${JSON.stringify(e)}`);
-      ToastUtil.show('删除失败', 1500);
+      ErrorHandler.handle(TAG, 'delete', e, '删除失败');
     }
   }
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('我的笔记')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        Text(`共 ${this.items.length} 条`)
-          .fontSize(13)
-          .fontColor('#999999')
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      PageHeader({
+        title: $r('app.string.page_notes'),
+        rightText: `共 ${this.itemSource.totalCount()} 条`,
+        hasRight: true,
+        rightFontSize: 13,
+        rightColor: '#999999'
+      })
 
       if (this.loading) {
         Row() {
@@ -144,7 +127,7 @@ struct NoteList {
         }
         .width('100%')
         .padding({ top: 60 })
-      } else if (this.items.length === 0) {
+      } else if (this.itemSource.totalCount() === 0) {
         EmptyView({
           title: '还没有笔记',
           subtitle: '在诗词详情页添加笔记吧',
@@ -156,7 +139,7 @@ struct NoteList {
         })
       } else {
         List({ space: 12 }) {
-          ForEach(this.items, (item: NoteWithPoem) => {
+          LazyForEach(this.itemSource, (item: NoteWithPoem) => {
             ListItem() {
               NoteRow({
                 item: item,
@@ -176,7 +159,7 @@ struct NoteList {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
   }
 
   onPageShow(): void {

@@ -3,9 +3,17 @@ import { Constant } from '../common/Constant';
 import { DateUtil } from '../common/DateUtil';
 import { QuizQuestion } from '../model/QuizModel';
 import { QuizModel } from '../model/QuizModel';
+import { QuizDataHolder } from '../model/QuizDataHolder';
 import { WrongModel } from '../model/WrongModel';
 import { WrongQuestion } from '../entity/WrongQuestion';
 import { QuizItem } from '../components/QuizItem';
+import { PageHeader } from '../components/PageHeader';
+import { ToastUtil } from '../common/ToastUtil';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
+import { Logger } from '../common/Logger';
+
+const TAG: string = 'QuizReview';
 
 @Entry
 @Component
@@ -45,35 +53,21 @@ struct QuizReview {
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text(this.readonly ? '答题详情' : '答题回顾')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-        Text(`${this.questions.length} 题`)
-          .fontSize(13)
-          .fontColor('#999999')
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+      PageHeader({
+        title: this.readonly ? $r('app.string.page_quiz_review_readonly') : $r('app.string.page_quiz_review'),
+        rightText: `${this.questions.length} 题`,
+        hasRight: true,
+        rightFontSize: 13,
+        rightColor: '#999999',
+        bottomPadding: 8
+      })
 
       if (this.readonly) {
         Row({ space: 16 }) {
           Text(`得分 ${this.recordScore} / ${this.recordTotal}`)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.recordTotal > 0 && this.recordScore * 2 >= this.recordTotal ? '#4CAF50' : '#F44336')
+            .fontColor(this.recordTotal > 0 ? QuizDataHolder.gradeColorOf(Math.round(this.recordScore * 100 / this.recordTotal)) : '#F44336')
           Text(this.recordTime > 0 ? DateUtil.formatDateTime(this.recordTime) : '')
             .fontSize(12)
             .fontColor('#999999')
@@ -95,10 +89,12 @@ struct QuizReview {
               selectedIndex: idx < this.answers.length ? this.answers[idx] : -1,
               index: idx,
               total: this.questions.length,
-              readonly: true,
+              readonly: this.readonly,
               showResult: this.readonly,
               correctIndex: this.readonly ? this.correctIndexOf(q) : -1,
-              onSelectOption: () => {}
+              onSelectOption: (qi: number, oi: number) => {
+                this.selectOption(qi, oi);
+              }
             })
           }, (q: QuizQuestion, idx: number) => `review_${idx}_${q.id}`)
         }
@@ -180,7 +176,17 @@ struct QuizReview {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
+  }
+
+  // 非只读模式下可改选答案（只读模式下 QuizItem 不会回调到这里）
+  private selectOption(qIdx: number, optIdx: number): void {
+    if (this.readonly) {
+      return;
+    }
+    const next: number[] = this.answers.slice();
+    next[qIdx] = optIdx;
+    this.answers = next;
   }
 
   private correctIndexOf(q: QuizQuestion): number {
@@ -221,7 +227,13 @@ struct QuizReview {
     const total: number = this.questions.length * Constant.QUIZ_SCORE_PER_QUESTION;
     const questionsJson: string = JSON.stringify(this.questions);
     const answersJson: string = JSON.stringify(this.answers);
-    const recordId: number = await QuizModel.saveRecord(score, total, questionsJson, answersJson);
+    let recordId: number = 0;
+    try {
+      recordId = await QuizModel.saveRecord(score, total, questionsJson, answersJson);
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'save record', e, '保存测验记录失败，请重试');
+      return;
+    }
     const params: Record<string, Object> = {};
     params[Constant.PARAM_RECORD_ID] = recordId;
     params['score'] = score;

@@ -62,6 +62,20 @@ export class DateUtil {
     return count;
   }
 
+  // 当前"有效"连续天数：最后一次打卡必须是今天或昨天，否则已断签记 0
+  static currentStreak(dates: string[]): number {
+    if (dates.length === 0) {
+      return 0;
+    }
+    const sorted: string[] = Array.from(new Set(dates)).sort().reverse();
+    const gap: number = Math.round(
+      (DateUtil.parseDate(DateUtil.today()) - DateUtil.parseDate(sorted[0])) / DateUtil.DAY_MS);
+    if (gap > 1) {
+      return 0;
+    }
+    return DateUtil.calcConsecutiveDays(dates);
+  }
+
   static countInMonth(dates: string[], year: number, month: number): number {
     const prefix: string = `${year}-${DateUtil.pad(month)}`;
     let n: number = 0;

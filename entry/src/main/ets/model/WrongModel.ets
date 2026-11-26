@@ -13,6 +13,7 @@ export class WrongModel {
   }
 
   static async add(q: WrongQuestion): Promise<number> {
+    const store: relationalStore.RdbStore = WrongModel.getStore();
     const values: relationalStore.ValuesBucket = {
       'poem_id': q.poemId,
       'question_type': q.questionType,
@@ -22,7 +23,24 @@ export class WrongModel {
       'mastered': q.mastered ? 1 : 0,
       'created_at': q.createdAt > 0 ? q.createdAt : Date.now()
     };
-    return await WrongModel.getStore().insert(Constant.TABLE_WRONG_QUESTION, values);
+    // 同一道题只保留一条：命中已有记录就刷新作答并把 mastered 重置为 0，
+    // 避免重复答题 / 重试交卷时错题本出现重复条目
+    const rs: relationalStore.ResultSet = await store.querySql(
+      'SELECT id FROM wrong_question WHERE poem_id = ? AND question_type = ? AND question = ?',
+      [`${q.poemId}`, q.questionType, q.question]);
+    let existingId: number = -1;
+    if (rs.goToFirstRow()) {
+      existingId = rs.getLong(0);
+    }
+    rs.close();
+    if (existingId > 0) {
+      const predicates: relationalStore.RdbPredicates =
+        new relationalStore.RdbPredicates(Constant.TABLE_WRONG_QUESTION);
+      predicates.equalTo('id', `${existingId}`);
+      await store.update(values, predicates);
+      return existingId;
+    }
+    return await store.insert(Constant.TABLE_WRONG_QUESTION, values);
   }
 
   static async update(id: number, mastered: boolean): Promise<void> {

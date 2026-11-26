@@ -8,7 +8,9 @@ import { DateUtil } from '../common/DateUtil';
 import { CalendarCard } from '../components/CalendarCard';
 import { ToastUtil } from '../common/ToastUtil';
 import { EmptyView } from '../components/EmptyView';
-import { Logger } from '../common/Logger';
+import { PageHeader } from '../components/PageHeader';
+import { ErrorHandler } from '../common/ErrorHandler';
+import { Theme } from '../common/Theme';
 
 const TAG: string = 'CheckInPage';
 
@@ -53,7 +55,7 @@ struct CheckInPage {
         }
       }
     }
-    await this.load();
+    // 由 onPageShow 统一触发加载，避免冷启动重复查询
   }
 
   async load(): Promise<void> {
@@ -64,9 +66,18 @@ struct CheckInPage {
       this.checkedDates = await CheckInModel.listAllDates();
       this.stats = await CheckInModel.getStats(this.currentYear, this.currentMonth);
     } catch (e) {
-      Logger.error(TAG, `load failed: ${JSON.stringify(e)}`);
+      ErrorHandler.handle(TAG, 'load', e, '加载打卡数据失败');
     }
     this.loading = false;
+  }
+
+  // 日历翻月时重算"本月"指标（总天数/连续天数与月份无关）
+  private async refreshStats(): Promise<void> {
+    try {
+      this.stats = await CheckInModel.getStats(this.currentYear, this.currentMonth);
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'refreshStats', e, '加载统计数据失败');
+    }
   }
 
   getCurrentQuestion(): QuizQuestion {
@@ -130,39 +141,38 @@ struct CheckInPage {
       correctIndex: authorOptions.indexOf(poem.author)
     });
 
-    // 题目3：填空题 - 从诗中挖空
-    if (lines.length >= 2) {
-      const pickIdx: number = Math.floor(Math.random() * lines.length);
-      const pickedLine: string = lines[pickIdx];
-      const chars: string[] = pickedLine.split('');
-      if (chars.length >= 2) {
-        const blankStart: number = Math.floor(chars.length / 3);
-        const blankLen: number = Math.min(2, Math.max(1, Math.floor(chars.length / 4)));
-        const answerChars: string[] = chars.slice(blankStart, blankStart + blankLen);
-        const displayChars: string[] = [...chars];
-        for (let i = blankStart; i < blankStart + blankLen && i < displayChars.length; i++) {
-          displayChars[i] = '＿';
+    // 题目3：填空题 - 按标点切出整小句挖空，干扰项取自本诗其它小句
+    // 旧行为是挖 2 个字（可能含标点）而干扰项只有 1 个字，按长度即可盲选
+    const clauses: string[] = poem.content.split(/[，,。！？、；;\n]/)
+      .map((s: string) => s.trim())
+      .filter((s: string) => s.length > 1);
+    if (clauses.length >= 3) {
+      const cIdx: number = Math.floor(Math.random() * clauses.length);
+      const correctAnswer: string = clauses[cIdx];
+      let displayLine: string = '';
+      for (const ln of lines) {
+        if (ln.indexOf(correctAnswer) >= 0) {
+          displayLine = ln.replace(correctAnswer, '＿'.repeat(correctAnswer.length));
+          break;
         }
-        const displayLine: string = displayChars.join('');
-        const correctAnswer: string = answerChars.join('');
-        const distractors: string[] = [];
-        const allPossible: string[] = ['春', '秋', '风', '月', '花', '雪', '山', '水', '云', '日', '夜', '天', '人', '心', '梦', '雨', '江', '海', '鸟', '林'];
-        const used: string[] = [correctAnswer];
-        while (distractors.length < 3) {
-          const rand: string = allPossible[Math.floor(Math.random() * allPossible.length)];
-          if (!used.includes(rand)) {
-            distractors.push(rand);
-            used.push(rand);
-          }
-        }
-        let fillOptions: string[] = [correctAnswer, ...distractors];
-        fillOptions = this.shuffleArray(fillOptions);
-        qs.push({
-          question: `请补全诗句：\n「${displayLine}」\n括号处应填什么？`,
-          options: fillOptions,
-          correctIndex: fillOptions.indexOf(correctAnswer)
-        });
       }
+      if (displayLine.length === 0) {
+        displayLine = '＿'.repeat(correctAnswer.length);
+      }
+      const others: string[] = [];
+      for (const c of clauses) {
+        if (c !== correctAnswer && !others.includes(c)) {
+          others.push(c);
+        }
+      }
+      const distractors: string[] = this.shuffleArray(others).slice(0, 3);
+      let fillOptions: string[] = [correctAnswer, ...distractors];
+      fillOptions = this.shuffleArray(fillOptions);
+      qs.push({
+        question: `请补全诗句：\n「${displayLine}」\n括号处应填什么？`,
+        options: fillOptions,
+        correctIndex: fillOptions.indexOf(correctAnswer)
+      });
     }
 
     // 题目4：内容理解题
@@ -177,7 +187,14 @@ struct CheckInPage {
         '千山鸟飞绝', '万径人踪灭', '孤舟蓑笠翁', '独钓寒江雪',
         '日照香炉生紫烟', '遥看瀑布挂前川', '飞流直下三千尺', '疑是银河落九天'
       ];
-      const shuffledPool: string[] = this.shuffleArray(pool.filter(l => l !== pickedLine));
+      // 干扰项必须来自其它诗：先把本诗各句去掉标点归一化再排除，
+      // 否则 pickedLine 带标点、pool 不带，l !== pickedLine 永远成立，
+      // 会出现"同诗的另一句被当成错误选项"导致用户答错 / 打不了卡
+      const ownLines: string[] = poem.content.split('\n')
+        .map((l: string) => l.replace(/[^一-龥]/g, ''))
+        .filter((l: string) => l.length > 0);
+      const shuffledPool: string[] = this.shuffleArray(
+        pool.filter((l: string) => ownLines.indexOf(l) < 0 && l !== pickedLine));
       for (const w of shuffledPool) {
         if (contentOptions.length >= 4) break;
         if (!contentOptions.includes(w)) {
@@ -229,10 +246,15 @@ struct CheckInPage {
   async confirmAndCheckIn(): Promise<void> {
     if (this.todayPoem === null) return;
     let ok: boolean = false;
+    let failed: boolean = false;
     try {
       ok = await CheckInModel.checkIn(this.todayPoem.id);
     } catch (e) {
-      Logger.error(TAG, `checkIn insert failed: ${JSON.stringify(e)}`);
+      failed = true;
+      ErrorHandler.handle(TAG, 'checkIn insert', e, '打卡失败，请重试');
+    }
+    if (failed) {
+      return;
     }
     if (ok) {
       ToastUtil.show('打卡成功 ✓', 1500);
@@ -253,38 +275,27 @@ struct CheckInPage {
   }
 
   async onDayClick(dateStr: string): Promise<void> {
-    const poemId: number = await CheckInModel.getCheckInPoemId(dateStr);
-    if (poemId > 0) {
-      const params: Record<string, number | string> = {};
-      params[Constant.PARAM_POEM_ID] = poemId;
-      params[Constant.PARAM_FROM] = Constant.ROUTE_CHECK_IN;
-      router.pushUrl({ url: Constant.ROUTE_POEM_DETAIL, params: params });
-    } else {
-      ToastUtil.show(`${dateStr} 未打卡`, 1200);
+    try {
+      const poemId: number = await CheckInModel.getCheckInPoemId(dateStr);
+      if (poemId > 0) {
+        const params: Record<string, number | string> = {};
+        params[Constant.PARAM_POEM_ID] = poemId;
+        params[Constant.PARAM_FROM] = Constant.ROUTE_CHECK_IN;
+        router.pushUrl({ url: Constant.ROUTE_POEM_DETAIL, params: params });
+      } else {
+        ToastUtil.show(`${dateStr} 未打卡`, 1200);
+      }
+    } catch (e) {
+      ErrorHandler.handle(TAG, 'onDayClick', e, '打开打卡记录失败');
     }
   }
 
   build() {
     Column({ space: 0 }) {
-      Row({ space: 12 }) {
-        Text('‹')
-          .fontSize(22)
-          .fontColor(this.darkMode ? '#B39DDB' : '#5D4F92')
-          .width(36)
-          .height(36)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            router.back();
-          })
-        Text('背诵打卡')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.darkMode ? '#FFFFFF' : '#1A1A1A')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+      PageHeader({
+        title: $r('app.string.page_check_in'),
+        horizontalPadding: 12
+      })
 
       if (this.loading) {
         Row() {
@@ -307,6 +318,9 @@ struct CheckInPage {
               currentMonth: $currentMonth,
               onDayClick: (d: string) => {
                 this.onDayClick(d);
+              },
+              onMonthChange: () => {
+                this.refreshStats();
               }
             })
             this.HistoryBuilder()
@@ -325,7 +339,7 @@ struct CheckInPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.darkMode ? '#121212' : '#F5F5F5')
+    .backgroundColor(Theme.pageBg(this.darkMode))
   }
 
   onPageShow(): void {
@@ -525,10 +539,11 @@ struct CheckInPage {
                     this.selectedAnswers[this.currentQIndex] === idx
                       ? '#5D4F92' : this.darkMode ? '#1E1E1E' : Color.White
                   )
-                  .fontColor(
-                    this.selectedAnswers[this.currentQIndex] === idx
-                      ? this.darkMode ? '#1E1E1E' : Color.White : this.darkMode ? '#DDDDDD' : '#333333'
-                  )
+                    .fontColor(
+                      this.selectedAnswers[this.currentQIndex] === idx
+                        ? Color.White
+                        : this.darkMode ? '#DDDDDD' : '#333333'
+                    )
                   .borderRadius(10)
                   .onClick(() => {
                     this.selectAnswer(this.currentQIndex, idx);
@@ -633,7 +648,9 @@ struct CheckInPage {
                   }
                   .width('100%')
                   .padding(12)
-                  .backgroundColor(this.selectedAnswers[idx] !== q.correctIndex ? '#FFF5F5' : '#F0FFF4')
+                  .backgroundColor(this.selectedAnswers[idx] !== q.correctIndex
+                    ? (this.darkMode ? '#3A2020' : '#FFF5F5')
+                    : (this.darkMode ? '#1F3A22' : '#F0FFF4'))
                   .borderRadius(10)
                 }, (q: QuizQuestion, idx: number) => `review_${idx}`)
               }

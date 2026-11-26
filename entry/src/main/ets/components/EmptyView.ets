@@ -1,9 +1,9 @@
 @Component
 export struct EmptyView {
-  @Prop title: string = '暂无数据';
-  @Prop subtitle: string = '';
+  @Prop title: ResourceStr = '暂无数据';
+  @Prop subtitle: ResourceStr = '';
   @Prop icon: string = '📝';
-  actionText: string = '';
+  @Prop actionText: ResourceStr = '';
   onAction: () => void = () => {};
 
   build() {
@@ -13,13 +13,13 @@ export struct EmptyView {
       Text(this.title)
         .fontSize(16)
         .fontColor('#999999')
-      if (this.subtitle.length > 0) {
+      if (this.subtitle !== '') {
         Text(this.subtitle)
           .fontSize(13)
           .fontColor('#BBBBBB')
           .textAlign(TextAlign.Center)
       }
-      if (this.actionText.length > 0) {
+      if (this.actionText !== '') {
         Button(this.actionText)
           .fontSize(14)
           .height(36)
